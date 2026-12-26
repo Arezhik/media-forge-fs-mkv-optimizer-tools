@@ -94,9 +94,13 @@ void CharConvUS(charconv* Conv, utf16_t* Out, size_t OutLen, const char* In)
                 CFStringGetBytes(TmpIn, r, CC->EncTo,
                         LOSSY_CHAR, /* no lossy conversion */
                         0, /* not external representation */
-                        (UInt8*)Out, OutLen, &Read);
+                        (UInt8*)Out, (CFIndex)(OutLen * sizeof(utf16_t)), &Read);
                 CFRelease(TmpIn);
-                memset((UInt8*)Out+Read,0,sizeof(uint16_t));
+                if (Read >= 0 &&
+                    (size_t)Read + sizeof(utf16_t) <= OutLen * sizeof(utf16_t))
+                    memset((UInt8*)Out + Read, 0, sizeof(utf16_t));
+                else
+                    Out[OutLen - 1] = 0;
             }
             else
             {
@@ -195,9 +199,13 @@ void CharConvWW(charconv* Conv, wchar_t* Out, size_t OutLen, const wchar_t* In)
             CFStringGetBytes(TmpIn, r, CC->EncTo,
                     LOSSY_CHAR, /* no lossy conversion */
                     0, /* not external representation */
-                    (UInt8*)Out, OutLen, &Read);
+                    (UInt8*)Out, (CFIndex)(OutLen * sizeof(wchar_t)), &Read);
             CFRelease(TmpIn);
-            memset((UInt8*)Out+Read,0,sizeof(uint16_t));
+            if (Read >= 0 &&
+                (size_t)Read + sizeof(wchar_t) <= OutLen * sizeof(wchar_t))
+                memset((UInt8*)Out + Read, 0, sizeof(wchar_t));
+            else
+                Out[OutLen - 1] = 0;
         }
         else
         {
