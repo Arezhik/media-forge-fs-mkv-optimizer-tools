@@ -180,18 +180,28 @@ void CharConvWW(charconv* Conv, wchar_t* Out, size_t OutLen, const wchar_t* In)
 {
 	if (OutLen>0)
 	{
-        // assume wchar_t is 16 bits even if it's not true
+        /* wchar_t is 32 bits. Read native UTF-32, not UTF-16 or EncFrom. */
         charconv_osx *CC = (charconv_osx *)Conv;
         if (CC)
         {
-            CFStringRef TmpIn = CFStringCreateWithBytes(NULL, (const UInt8*)In, (utf16len((const uint16_t*)In)+1)*sizeof(uint16_t), CC->EncFrom, false);
+            /*
+             * arm64 and x86_64 macOS are little-endian. EncTo still selects
+             * the output bytes. The From charset is not the wchar_t encoding.
+             */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            const CFStringEncoding EncIn = kCFStringEncodingUTF32BE;
+#else
+            const CFStringEncoding EncIn = kCFStringEncodingUTF32LE;
+#endif
+            CFStringRef TmpIn = CFStringCreateWithBytes(NULL, (const UInt8*)In,
+                    (CFIndex)((wcslen(In) + 1) * sizeof(wchar_t)), EncIn, false);
             CFIndex Read;
             CFRange		r;
 
             assert(TmpIn);
             if (!TmpIn)
             {
-                memset((UInt8*)Out,0,sizeof(uint16_t));
+                Out[0] = 0;
                 return;
             }
             r.location = 0;
