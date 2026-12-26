@@ -141,9 +141,26 @@ void CharConvClose(charconv* UNUSED_PARAM(p))
 {
 }
 
-void CharConvDefault(tchar_t* UNUSED_PARAM(Out), size_t UNUSED_PARAM(OutLen))
+void CharConvDefault(tchar_t* Out, size_t OutLen)
 {
-    *Out = 0;
+	const codepage* i;
+	UINT Acp;
+	tchar_t Name[MAX_CHARSET_NAME];
+
+	if (!Out || OutLen == 0)
+		return;
+
+	Acp = GetACP();
+	for (i = CodePage; i->Name; ++i)
+	{
+		if ((UINT)i->CodePage == Acp)
+		{
+			tcscpy_s(Out, OutLen, i->Name);
+			return;
+		}
+	}
+	stprintf_s(Name, TSIZEOF(Name), T("CP%d"), (int)Acp);
+	tcscpy_s(Out, OutLen, Name);
 }
 
 #endif
