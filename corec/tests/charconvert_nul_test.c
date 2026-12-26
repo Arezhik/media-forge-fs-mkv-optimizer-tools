@@ -478,22 +478,19 @@ static void test_su_bytes(void)
 
 #if defined(TARGET_OSX)
 
+/* 0xFF 0xFE is not UTF-8, so CFStringCreateWithCString fails and Out is empty. */
 static void test_osx_ss_reject(void)
 {
-    char in[3];
     char *out;
-    charconv *cc = open_conv(T("ASCII"), T("UTF-8"), "open OSX SS reject");
+    charconv *cc = open_conv(T("UTF-8"), T("ASCII"), "open OSX SS reject");
 
     if (!cc)
         return;
 
-    in[0] = 'A';
-    in[1] = (char)0xE9;
-    in[2] = 0;
     out = alloc_filled(4, "osx ss reject alloc");
     if (out)
     {
-        CharConvSS(cc, out, 4, in);
+        CharConvSS(cc, out, 4, "\xFF\xFE");
         check(out[0] == 0, "osx ss reject empty");
         free(out);
     }
@@ -518,17 +515,21 @@ static void test_osx_ss_ascii(void)
     CharConvClose(cc);
 }
 
-/* CP1200 is UTF-16LE, the in-memory utf16_t order on little-endian macOS. */
+/*
+ * CharConvSU feeds the utf16_t bytes to the source encoding and stops at the
+ * first zero unit. 0xFF 0xFE is not UTF-8, and that first unit is non-zero.
+ */
 static void test_osx_su_reject(void)
 {
     utf16_t in[2];
+    static const unsigned char raw[] = {0xFF, 0xFE};
     char *out;
-    charconv *cc = open_conv(T("ASCII"), T("UTF-8"), "open OSX SU reject");
+    charconv *cc = open_conv(T("UTF-8"), T("ASCII"), "open OSX SU reject");
 
     if (!cc)
         return;
 
-    in[0] = 0x00e9;
+    memcpy(in, raw, sizeof(raw));
     in[1] = 0;
     out = alloc_filled(4, "osx su reject alloc");
     if (out)
@@ -540,6 +541,7 @@ static void test_osx_su_reject(void)
     CharConvClose(cc);
 }
 
+/* CP1200 is UTF-16LE, the in-memory utf16_t order on little-endian macOS. */
 static void test_osx_su_ascii(void)
 {
     utf16_t in[3];
@@ -567,18 +569,26 @@ static void test_osx_ww_reject(void)
 #if defined(NDEBUG)
     wchar_t in[2];
     wchar_t *out;
-    charconv *cc = open_conv(T("ASCII"), T("UTF-8"), "open OSX WW reject");
+    static const unsigned char raw[] = {0xFF, 0xFE};
+    unsigned char *bytes;
+    /*
+     * CharConvWW reads wchar_t memory as UTF-16 units. 0xFF 0xFE is not UTF-8.
+     * assert(TmpIn) aborts before the empty-output branch while asserts are
+     * enabled. That branch clears one utf16 unit, not a whole wchar_t.
+     */
+    charconv *cc = open_conv(T("UTF-8"), T("ASCII"), "open OSX WW reject");
 
     if (!cc)
         return;
 
-    in[0] = (wchar_t)0x00e9;
-    in[1] = 0;
+    memset(in, 0, sizeof(in));
+    memcpy(in, raw, sizeof(raw));
     out = alloc_filled(2 * sizeof(wchar_t), "osx ww reject alloc");
     if (out)
     {
         CharConvWW(cc, out, 2, in);
-        check(out[0] == 0, "osx ww reject empty");
+        bytes = (unsigned char *)out;
+        check(bytes[0] == 0 && bytes[1] == 0, "osx ww reject empty");
         free(out);
     }
     CharConvClose(cc);
@@ -742,20 +752,22 @@ static void test_osx_us_abcd(void)
 static void test_osx_us_outlen1(void)
 {
     int before = failures;
-    unsigned char *block;
-    utf16_t *out;
+    union
+    {
+        utf16_t units[1];
+        unsigned char bytes[sizeof(utf16_t) + 1];
+    } *block;
     charconv *cc = open_conv(T("UTF-8"), T("CP1200"), "open OSX US outlen1");
 
     if (!cc)
         return;
 
-    block = alloc_filled(sizeof(utf16_t) + 1, "osx us outlen1 alloc");
+    block = alloc_filled(sizeof(*block), "osx us outlen1 alloc");
     if (block)
     {
-        out = (utf16_t *)block;
-        CharConvUS(cc, out, 1, "abcd");
-        check(out[0] == 0, "osx us outlen1 nul");
-        check(block[sizeof(utf16_t)] == 0x5A, "osx us outlen1 canary");
+        CharConvUS(cc, block->units, 1, "abcd");
+        check(block->units[0] == 0, "osx us outlen1 nul");
+        check(block->bytes[sizeof(utf16_t)] == 0x5A, "osx us outlen1 canary");
         free(block);
     }
     CharConvClose(cc);
@@ -766,22 +778,25 @@ static void test_osx_us_outlen1(void)
 static void test_osx_us_exact(void)
 {
     int before = failures;
-    unsigned char *block;
-    utf16_t *out;
+    union
+    {
+        utf16_t units[5];
+        unsigned char bytes[5 * sizeof(utf16_t) + 1];
+    } *block;
     charconv *cc = open_conv(T("UTF-8"), T("CP1200"), "open OSX US exact");
 
     if (!cc)
         return;
 
-    block = alloc_filled(5 * sizeof(utf16_t) + 1, "osx us exact alloc");
+    block = alloc_filled(sizeof(*block), "osx us exact alloc");
     if (block)
     {
-        out = (utf16_t *)block;
-        CharConvUS(cc, out, 5, "abcd");
-        check(out[0] == (utf16_t)'a' && out[1] == (utf16_t)'b' &&
-                  out[2] == (utf16_t)'c' && out[3] == (utf16_t)'d' && out[4] == 0,
+        CharConvUS(cc, block->units, 5, "abcd");
+        check(block->units[0] == (utf16_t)'a' && block->units[1] == (utf16_t)'b' &&
+                  block->units[2] == (utf16_t)'c' && block->units[3] == (utf16_t)'d' &&
+                  block->units[4] == 0,
               "osx us exact");
-        check(block[5 * sizeof(utf16_t)] == 0x5A, "osx us exact canary");
+        check(block->bytes[5 * sizeof(utf16_t)] == 0x5A, "osx us exact canary");
         free(block);
     }
     CharConvClose(cc);
@@ -794,8 +809,11 @@ static void test_osx_ww_long(void)
     int before = failures;
     utf16_t units[9];
     wchar_t packed[5];
-    unsigned char *block;
-    wchar_t *out;
+    union
+    {
+        wchar_t wide[3];
+        unsigned char bytes[3 * sizeof(wchar_t) + 1];
+    } *block;
     charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW long");
     size_t i;
 
@@ -807,16 +825,16 @@ static void test_osx_ww_long(void)
     units[8] = 0;
     pack_utf16_wchars(packed, 5, units);
 
-    block = alloc_filled(3 * sizeof(wchar_t) + 1, "osx ww long alloc");
+    block = alloc_filled(sizeof(*block), "osx ww long alloc");
     if (block)
     {
-        out = (wchar_t *)block;
-        CharConvWW(cc, out, 3, packed);
-        check(block[0] == 'a' && block[1] == 'b' && block[2] == 'c' && block[3] == 'd' &&
-                  block[4] == 'e' && block[5] == 'f' && block[6] == 'g' && block[7] == 'h',
+        CharConvWW(cc, block->wide, 3, packed);
+        check(block->bytes[0] == 'a' && block->bytes[1] == 'b' && block->bytes[2] == 'c' &&
+                  block->bytes[3] == 'd' && block->bytes[4] == 'e' && block->bytes[5] == 'f' &&
+                  block->bytes[6] == 'g' && block->bytes[7] == 'h',
               "osx ww long bytes");
-        check(out[2] == 0, "osx ww long nul");
-        check(block[3 * sizeof(wchar_t)] == 0x5A, "osx ww long canary");
+        check(block->wide[2] == 0, "osx ww long nul");
+        check(block->bytes[3 * sizeof(wchar_t)] == 0x5A, "osx ww long canary");
         free(block);
     }
     CharConvClose(cc);
@@ -829,8 +847,11 @@ static void test_osx_ww_exact(void)
     int before = failures;
     utf16_t units[5];
     wchar_t packed[3];
-    unsigned char *block;
-    wchar_t *out;
+    union
+    {
+        wchar_t wide[2];
+        unsigned char bytes[2 * sizeof(wchar_t) + 1];
+    } *block;
     charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW exact");
     size_t i;
 
@@ -842,15 +863,15 @@ static void test_osx_ww_exact(void)
     units[4] = 0;
     pack_utf16_wchars(packed, 3, units);
 
-    block = alloc_filled(2 * sizeof(wchar_t) + 1, "osx ww exact alloc");
+    block = alloc_filled(sizeof(*block), "osx ww exact alloc");
     if (block)
     {
-        out = (wchar_t *)block;
-        CharConvWW(cc, out, 2, packed);
-        check(block[0] == 'a' && block[1] == 'b' && block[2] == 'c' && block[3] == 'd',
+        CharConvWW(cc, block->wide, 2, packed);
+        check(block->bytes[0] == 'a' && block->bytes[1] == 'b' && block->bytes[2] == 'c' &&
+                  block->bytes[3] == 'd',
               "osx ww exact bytes");
-        check(out[1] == 0, "osx ww exact nul");
-        check(block[2 * sizeof(wchar_t)] == 0x5A, "osx ww exact canary");
+        check(block->wide[1] == 0, "osx ww exact nul");
+        check(block->bytes[2 * sizeof(wchar_t)] == 0x5A, "osx ww exact canary");
         free(block);
     }
     CharConvClose(cc);
@@ -862,8 +883,11 @@ static void test_osx_ww_outlen1(void)
     int before = failures;
     utf16_t units[5];
     wchar_t packed[3];
-    unsigned char *block;
-    wchar_t *out;
+    union
+    {
+        wchar_t wide[1];
+        unsigned char bytes[sizeof(wchar_t) + 1];
+    } *block;
     charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW outlen1");
     size_t i;
 
@@ -875,13 +899,12 @@ static void test_osx_ww_outlen1(void)
     units[4] = 0;
     pack_utf16_wchars(packed, 3, units);
 
-    block = alloc_filled(sizeof(wchar_t) + 1, "osx ww outlen1 alloc");
+    block = alloc_filled(sizeof(*block), "osx ww outlen1 alloc");
     if (block)
     {
-        out = (wchar_t *)block;
-        CharConvWW(cc, out, 1, packed);
-        check(out[0] == 0, "osx ww outlen1 nul");
-        check(block[sizeof(wchar_t)] == 0x5A, "osx ww outlen1 canary");
+        CharConvWW(cc, block->wide, 1, packed);
+        check(block->wide[0] == 0, "osx ww outlen1 nul");
+        check(block->bytes[sizeof(wchar_t)] == 0x5A, "osx ww outlen1 canary");
         free(block);
     }
     CharConvClose(cc);
