@@ -33,7 +33,18 @@ void ParserContext_Init(parsercontext* p,const nodemeta* Custom, const cc_memhea
     p->ToStr     = CharConvOpen(NULL,CHARSET_DEFAULT);
     p->FromStr   = CharConvOpen(CHARSET_DEFAULT,NULL);
     p->ToWcs     = CharConvOpen(NULL,CHARSET_WCHAR);
+#if defined(TARGET_OSX) && defined(UNICODE)
+    /* tchar_t is wchar_t, so the destination has to be CHARSET_WCHAR.
+       GetEncoding(NULL) is UTF-8, and CharConvWW writes EncTo into the
+       wchar_t buffer. CharConvOpen returns NULL when the charsets match,
+       and CharConvWW writes nothing for a NULL converter, so the source
+       is UTF-8 only to keep this converter. CharConvWW reads native
+       wchar_t and ignores EncFrom. Node_ToWcs already opens NULL to
+       CHARSET_WCHAR, so its EncTo is UTF-32. */
+    p->FromWcs   = CharConvOpen(CHARSET_UTF8,CHARSET_WCHAR);
+#else
     p->FromWcs   = CharConvOpen(CHARSET_WCHAR,NULL);
+#endif
     p->ToUtf16   = CharConvOpen(NULL,CHARSET_UTF16);
     p->FromUtf16 = CharConvOpen(CHARSET_UTF16,NULL);
 
