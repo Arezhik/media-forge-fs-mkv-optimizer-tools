@@ -32,8 +32,10 @@ int tcsncmp(const tchar_t* a,const tchar_t* b,size_t n)
 int tcsicmp(const tchar_t* a,const tchar_t* b)
 {
 #ifdef UNICODE
-    fprintf(stderr, "Not supported yet: %s\n", __FUNCTION__);
-	return 0;
+	/* GetEncoding compares ASCII charset names. A stub that returns 0 makes
+	 * every name look like "ASCII", CharConvOpen returns NULL, and
+	 * CharConvWW writes nothing. Default macOS builds do not define UNICODE. */
+	return tcsicmp_ascii(a, b);
 #else
 	return strcasecmp(a, b);
 #endif
@@ -42,8 +44,7 @@ int tcsicmp(const tchar_t* a,const tchar_t* b)
 int tcsnicmp(const tchar_t* a,const tchar_t* b,size_t n)
 {
 #ifdef UNICODE
-    fprintf(stderr, "Not supported yet: %s\n", __FUNCTION__);
-	return 0;
+	return tcsnicmp_ascii(a, b, n);
 #else
 	return strncasecmp(a, b, n);
 #endif
