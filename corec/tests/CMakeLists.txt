@@ -93,9 +93,7 @@ if(APPLE)
     "${CMAKE_CURRENT_SOURCE_DIR}/node_fromwcs_file_stub.c")
 
   # Test-copy only. Default libraries are not built with CONFIG_UNICODE_WCHAR,
-  # so these warnings do not fire there. str_osx.c ignores tcsicmp/tcsnicmp
-  # parameters in the wchar branch. node.c casts uint8_t* to wchar_t*.
-  target_compile_options(corec_str_unicode PRIVATE -Wno-unused-parameter)
+  # so this warning does not fire there. node.c casts uint8_t* to wchar_t*.
   target_compile_options(corec_node_unicode PRIVATE -Wno-cast-align)
 
   target_link_libraries(corec_charconvert_unicode PUBLIC corec_str_unicode)

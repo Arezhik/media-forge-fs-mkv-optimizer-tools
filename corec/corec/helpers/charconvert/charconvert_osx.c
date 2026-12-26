@@ -311,7 +311,24 @@ void CharConvDefault(tchar_t* Out, size_t OutLen)
 {
     GetDefault();
 
+#if defined(UNICODE)
+    /*
+     * setlocale() returns char*. Under UNICODE, tchar_t is wchar_t, so
+     * tcscpy_s cannot take Current. Charset names after the '.' are ASCII.
+     * CONFIG_UNICODE=best does not define UNICODE and keeps tcscpy_s below.
+     */
+    if (OutLen > 0)
+    {
+        size_t i;
+        const char *Src = Current ? Current : "";
+
+        for (i = 0; i + 1 < OutLen && Src[i] != '\0'; ++i)
+            Out[i] = (tchar_t)(unsigned char)Src[i];
+        Out[i] = 0;
+    }
+#else
     tcscpy_s(Out,OutLen,Current);
+#endif
 }
 
 #endif
