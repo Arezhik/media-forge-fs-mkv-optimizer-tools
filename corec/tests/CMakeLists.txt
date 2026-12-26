@@ -40,6 +40,9 @@ target_link_libraries("charconvert_nul_test" PUBLIC "corec")
 # The default corec build stays CONFIG_UNICODE=best. On Apple this target
 # rebuilds the corec static libraries with CONFIG_UNICODE_WCHAR. Elsewhere
 # the same source skips and exits 0 so Linux and Windows CI stay green.
+# Issue #107: file_libc.c is left out of that copy. POSIX open() takes char*,
+# and tchar_t is wchar_t under CONFIG_UNICODE_WCHAR. The test never opens a
+# file. node_fromwcs_file_stub.c supplies File_Class for ParserContext_Init.
 # CTest registration is in tests/CMakeLists.txt, after enable_testing().
 add_executable("node_fromwcs_unicode_test" node_fromwcs_unicode_test.c)
 if(APPLE)
@@ -48,6 +51,10 @@ if(APPLE)
     set(_csrcs)
     foreach(_src IN LISTS _srcs)
       if(_src MATCHES "\\.(c|m)$")
+        # Full path ends in file_libc.c. The default corec_file target is unchanged.
+        if(_src MATCHES "/file_libc\\.c$")
+          continue()
+        endif()
         list(APPEND _csrcs "${_src}")
       endif()
     endforeach()
@@ -80,6 +87,16 @@ if(APPLE)
   mf_unicode_copy(corec_node_unicode corec_node)
   mf_unicode_copy(corec_charconvert_unicode corec_charconvert)
   mf_unicode_copy(corec_parser_unicode corec_parser)
+
+  # Replaces File_Class, FileErase, and PathIsFolder from the omitted file_libc.c.
+  target_sources(corec_file_unicode PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/node_fromwcs_file_stub.c")
+
+  # Test-copy only. Default libraries are not built with CONFIG_UNICODE_WCHAR,
+  # so these warnings do not fire there. str_osx.c ignores tcsicmp/tcsnicmp
+  # parameters in the wchar branch. node.c casts uint8_t* to wchar_t*.
+  target_compile_options(corec_str_unicode PRIVATE -Wno-unused-parameter)
+  target_compile_options(corec_node_unicode PRIVATE -Wno-cast-align)
 
   target_link_libraries(corec_charconvert_unicode PUBLIC corec_str_unicode)
   target_link_libraries(corec_charconvert_unicode PRIVATE "-framework CoreFoundation")
