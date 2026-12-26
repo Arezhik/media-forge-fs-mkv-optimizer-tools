@@ -4,6 +4,9 @@
  * trailing NUL past the end of an exact-fit output buffer.
  * Issue #87: CharConvSW and CharConvSU pass iconv the input length in bytes.
  * Issues #92 and #93: macOS NULL CFStringCreate results and exact-fit NULs.
+ * Issue #97: macOS CharConvUS and CharConvWW pass the output size in bytes
+ * and keep the terminator inside Out.
+ * Issue #98: Windows CharConvDefault returns the ACP name and honors OutLen.
  *
  ****************************************************************************/
 
@@ -16,6 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+
+#if defined(TARGET_WIN)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 static int failures;
 
@@ -684,6 +694,314 @@ static void test_osx_su_nul(void)
     CharConvClose(cc);
 }
 
+/*
+ * CharConvWW reads its input as UTF-16 code units. On macOS wchar_t is 32-bit,
+ * so pack native UTF-16 units into an aligned wchar_t buffer.
+ */
+static void pack_utf16_wchars(wchar_t *dst, size_t dst_count, const utf16_t *src)
+{
+    size_t bytes = (utf16len(src) + 1) * sizeof(utf16_t);
+    size_t cap = dst_count * sizeof(wchar_t);
+
+    memset(dst, 0, cap);
+    if (bytes > cap)
+        bytes = cap;
+    memcpy(dst, src, bytes);
+}
+
+static void pass_if_clean(int before, const char *line)
+{
+    if (failures == before)
+        printf("%s\n", line);
+}
+
+/* UTF-8 "abcd" is four UTF-16LE units. OutLen 8 must keep all four plus NUL. */
+static void test_osx_us_abcd(void)
+{
+    int before = failures;
+    utf16_t *out;
+    charconv *cc = open_conv(T("UTF-8"), T("CP1200"), "open OSX US abcd");
+
+    if (!cc)
+        return;
+
+    out = alloc_filled(8 * sizeof(utf16_t), "osx us abcd alloc");
+    if (out)
+    {
+        CharConvUS(cc, out, 8, "abcd");
+        check(out[0] == (utf16_t)'a' && out[1] == (utf16_t)'b' &&
+                  out[2] == (utf16_t)'c' && out[3] == (utf16_t)'d' && out[4] == 0,
+              "osx us abcd");
+        free(out);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvUS abcd passed");
+}
+
+/* A one-unit buffer is two bytes. The UTF-16 NUL must stay inside it. */
+static void test_osx_us_outlen1(void)
+{
+    int before = failures;
+    unsigned char *block;
+    utf16_t *out;
+    charconv *cc = open_conv(T("UTF-8"), T("CP1200"), "open OSX US outlen1");
+
+    if (!cc)
+        return;
+
+    block = alloc_filled(sizeof(utf16_t) + 1, "osx us outlen1 alloc");
+    if (block)
+    {
+        out = (utf16_t *)block;
+        CharConvUS(cc, out, 1, "abcd");
+        check(out[0] == 0, "osx us outlen1 nul");
+        check(block[sizeof(utf16_t)] == 0x5A, "osx us outlen1 canary");
+        free(block);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvUS outlen1 passed");
+}
+
+/* OutLen 5 is the converted units of "abcd" including the terminator. */
+static void test_osx_us_exact(void)
+{
+    int before = failures;
+    unsigned char *block;
+    utf16_t *out;
+    charconv *cc = open_conv(T("UTF-8"), T("CP1200"), "open OSX US exact");
+
+    if (!cc)
+        return;
+
+    block = alloc_filled(5 * sizeof(utf16_t) + 1, "osx us exact alloc");
+    if (block)
+    {
+        out = (utf16_t *)block;
+        CharConvUS(cc, out, 5, "abcd");
+        check(out[0] == (utf16_t)'a' && out[1] == (utf16_t)'b' &&
+                  out[2] == (utf16_t)'c' && out[3] == (utf16_t)'d' && out[4] == 0,
+              "osx us exact");
+        check(block[5 * sizeof(utf16_t)] == 0x5A, "osx us exact canary");
+        free(block);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvUS exact passed");
+}
+
+/* Eight UTF-8 bytes must fit in 3 wchar_t (12 bytes), not stop at OutLen bytes. */
+static void test_osx_ww_long(void)
+{
+    int before = failures;
+    utf16_t units[9];
+    wchar_t packed[5];
+    unsigned char *block;
+    wchar_t *out;
+    charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW long");
+    size_t i;
+
+    if (!cc)
+        return;
+
+    for (i = 0; i < 8; ++i)
+        units[i] = (utf16_t)('a' + i);
+    units[8] = 0;
+    pack_utf16_wchars(packed, 5, units);
+
+    block = alloc_filled(3 * sizeof(wchar_t) + 1, "osx ww long alloc");
+    if (block)
+    {
+        out = (wchar_t *)block;
+        CharConvWW(cc, out, 3, packed);
+        check(block[0] == 'a' && block[1] == 'b' && block[2] == 'c' && block[3] == 'd' &&
+                  block[4] == 'e' && block[5] == 'f' && block[6] == 'g' && block[7] == 'h',
+              "osx ww long bytes");
+        check(out[2] == 0, "osx ww long nul");
+        check(block[3 * sizeof(wchar_t)] == 0x5A, "osx ww long canary");
+        free(block);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvWW long passed");
+}
+
+/* "abcd" is 4 UTF-8 bytes. With a wchar_t NUL that is exactly 2 wchar_t. */
+static void test_osx_ww_exact(void)
+{
+    int before = failures;
+    utf16_t units[5];
+    wchar_t packed[3];
+    unsigned char *block;
+    wchar_t *out;
+    charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW exact");
+    size_t i;
+
+    if (!cc)
+        return;
+
+    for (i = 0; i < 4; ++i)
+        units[i] = (utf16_t)('a' + i);
+    units[4] = 0;
+    pack_utf16_wchars(packed, 3, units);
+
+    block = alloc_filled(2 * sizeof(wchar_t) + 1, "osx ww exact alloc");
+    if (block)
+    {
+        out = (wchar_t *)block;
+        CharConvWW(cc, out, 2, packed);
+        check(block[0] == 'a' && block[1] == 'b' && block[2] == 'c' && block[3] == 'd',
+              "osx ww exact bytes");
+        check(out[1] == 0, "osx ww exact nul");
+        check(block[2 * sizeof(wchar_t)] == 0x5A, "osx ww exact canary");
+        free(block);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvWW exact passed");
+}
+
+static void test_osx_ww_outlen1(void)
+{
+    int before = failures;
+    utf16_t units[5];
+    wchar_t packed[3];
+    unsigned char *block;
+    wchar_t *out;
+    charconv *cc = open_conv(T("CP1200"), T("UTF-8"), "open OSX WW outlen1");
+    size_t i;
+
+    if (!cc)
+        return;
+
+    for (i = 0; i < 4; ++i)
+        units[i] = (utf16_t)('a' + i);
+    units[4] = 0;
+    pack_utf16_wchars(packed, 3, units);
+
+    block = alloc_filled(sizeof(wchar_t) + 1, "osx ww outlen1 alloc");
+    if (block)
+    {
+        out = (wchar_t *)block;
+        CharConvWW(cc, out, 1, packed);
+        check(out[0] == 0, "osx ww outlen1 nul");
+        check(block[sizeof(wchar_t)] == 0x5A, "osx ww outlen1 canary");
+        free(block);
+    }
+    CharConvClose(cc);
+    pass_if_clean(before, "osx CharConvWW outlen1 passed");
+}
+
+#endif
+
+#if defined(TARGET_WIN)
+
+static int name_terminated(const tchar_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; ++i)
+    {
+        if (buf[i] == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void pass_if_clean(int before, const char *line)
+{
+    if (failures == before)
+        printf("%s\n", line);
+}
+
+/* The name must be non-empty, NUL-terminated, and open as the system ACP. */
+static void test_win_default_name(void)
+{
+    int before = failures;
+    tchar_t buf[16];
+    charconv *cc;
+    unsigned from;
+    unsigned to;
+
+    memset(buf, 0x5A, sizeof(buf));
+    CharConvDefault(buf, 16);
+    check(buf[0] != 0, "win default non-empty");
+    check(name_terminated(buf, 16), "win default nul");
+    if (name_terminated(buf, 16))
+    {
+        cc = CharConvOpen(buf, T("UTF-8"));
+        check(cc != NULL, "win default open");
+        if (cc)
+        {
+            from = (unsigned)(((uintptr_t)cc >> 16) & 0xFFFFu);
+            to = (unsigned)((uintptr_t)cc & 0xFFFFu);
+            check(from == (unsigned)GetACP(), "win default matches acp");
+            check(to == (unsigned)CP_UTF8, "win default to utf-8");
+            CharConvClose(cc);
+        }
+    }
+    pass_if_clean(before, "win CharConvDefault name passed");
+}
+
+/* OutLen 2 keeps the first character and a NUL, and does not write past buf. */
+static void test_win_default_truncate(void)
+{
+    int before = failures;
+    tchar_t full[16];
+    union
+    {
+        tchar_t chars[3];
+        unsigned char bytes[sizeof(tchar_t) * 3];
+    } tiny;
+    size_t i;
+    int intact;
+
+    memset(full, 0x5A, sizeof(full));
+    CharConvDefault(full, 16);
+    check(full[0] != 0 && full[1] != 0, "win truncate source longer than one");
+
+    memset(tiny.bytes, 0x5A, sizeof(tiny.bytes));
+    CharConvDefault(tiny.chars, 2);
+    check(tiny.chars[0] == full[0], "win truncate first");
+    check(tiny.chars[1] == 0, "win truncate nul");
+    intact = 1;
+    for (i = sizeof(tchar_t) * 2; i < sizeof(tiny.bytes); ++i)
+    {
+        if (tiny.bytes[i] != 0x5A)
+            intact = 0;
+    }
+    check(intact, "win truncate canary");
+    pass_if_clean(before, "win CharConvDefault truncate passed");
+}
+
+static void test_win_default_zero(void)
+{
+    int before = failures;
+    union
+    {
+        tchar_t chars[4];
+        unsigned char bytes[sizeof(tchar_t) * 4];
+    } buf;
+    size_t i;
+    int intact;
+
+    memset(buf.bytes, 0x5A, sizeof(buf.bytes));
+    CharConvDefault(buf.chars, 0);
+    intact = 1;
+    for (i = 0; i < sizeof(buf.bytes); ++i)
+    {
+        if (buf.bytes[i] != 0x5A)
+            intact = 0;
+    }
+    check(intact, "win zero no write");
+    pass_if_clean(before, "win CharConvDefault zero passed");
+}
+
+static void test_win_default_null(void)
+{
+    int before = failures;
+
+    CharConvDefault(NULL, 0);
+    CharConvDefault(NULL, 16);
+    pass_if_clean(before, "win CharConvDefault null passed");
+}
+
 #endif
 
 int main(void)
@@ -709,8 +1027,20 @@ int main(void)
     test_osx_ww_ascii();
     test_osx_ss_nul();
     test_osx_su_nul();
+    test_osx_us_abcd();
+    test_osx_us_outlen1();
+    test_osx_us_exact();
+    test_osx_ww_long();
+    test_osx_ww_exact();
+    test_osx_ww_outlen1();
 #endif
-#if defined(TARGET_LINUX) || defined(TARGET_OSX)
+#if defined(TARGET_WIN)
+    test_win_default_name();
+    test_win_default_truncate();
+    test_win_default_zero();
+    test_win_default_null();
+#endif
+#if defined(TARGET_LINUX) || defined(TARGET_OSX) || defined(TARGET_WIN)
     if (failures)
     {
         fprintf(stderr, "%d check(s) failed\n", failures);
