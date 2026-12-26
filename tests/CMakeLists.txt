@@ -135,6 +135,12 @@ if(TARGET charconvert_nul_test)
     set_tests_properties(charconvert_nul_test PROPERTIES TIMEOUT 60)
 endif()
 
+# Issue #105 lives in corec/tests (node_fromwcs_unicode_test).
+if(TARGET node_fromwcs_unicode_test)
+    add_test(NAME node_fromwcs_unicode_test COMMAND "$<TARGET_FILE:node_fromwcs_unicode_test>")
+    set_tests_properties(node_fromwcs_unicode_test PROPERTIES TIMEOUT 60)
+endif()
+
 # Issue #6. A failed malloc before CompressFrameZLib leaves codec private raw.
 add_executable(codecprivate_compress_test codecprivate_compress_test.c)
 target_link_libraries(codecprivate_compress_test PRIVATE matroska2 ebml2 corec)
