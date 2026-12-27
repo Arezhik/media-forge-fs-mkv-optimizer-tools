@@ -103,6 +103,25 @@ Ship both macOS and Windows 10.
 - Stay within the macOS deployment floor in `CMAKE_OSX_DEPLOYMENT_TARGET` (10.11 unless the cache sets another value). A newer OS API needs a guard and a fallback.
 - Treat UTF-8 as the encoding for paths and CLI text. Keep Windows wide-character APIs inside the guarded helper.
 
+## Local TDD verification
+
+`./scripts/verify-tdd.sh` is the local build, CTest, and `clang-format --dry-run` check. It does not modify files. On Windows, run it under Git Bash. Multi-config builds there use `cmake --config Release` and `ctest -C Release`.
+
+Focused red-green loop:
+
+```sh
+./scripts/verify-tdd.sh test_mkclean_unit
+```
+
+Before a pull request:
+
+```sh
+./scripts/verify-tdd.sh
+./scripts/verify-tdd.sh --sanitizers
+```
+
+New fork `.c` and `.h` files are checked whole. Existing upstream files under `corec/`, `libebml2/`, `libmatroska2/`, `mkclean/`, `mkvalidator/`, and `mkparts/` are checked only on the changed lines. A newly added `mf_*` sidecar in those directories is checked whole. `tests/third_party/`, `libmatroska2/tremor/`, `libmatroska2/lzokay/`, and `libmatroska2/bzip2/` are left out. If `clang-format` is not installed, the script prints a notice and continues; `--require-format` or `CI=true` fails instead. The manual format and tidy commands below are the rule the script applies.
+
 ## clang-format and clang-tidy on changed files only
 
 Both tools read the config at the repo root. Run them on files added or changed relative to `origin/master`. The diff filter `ACMRT` is added, copied, modified, renamed, and type changed. Deleted paths are left out.

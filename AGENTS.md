@@ -22,7 +22,7 @@ Read `CMakeLists.txt`, `CMakePresets.json`, `docs/fork-conventions.md`, and the 
 3. Write a short plan for a concrete change and test. For ambiguous or high-risk work, wait for approval before editing.
 4. Use existing patterns and make a small, focused change. Do not add dependencies or refactor unrelated code.
 5. Add or update the smallest test that proves the changed behavior.
-6. Build and test with the CMake presets below.
+6. Build and test with `./scripts/verify-tdd.sh`. Use a focused CTest name during a red-green loop, then the dev and sanitizer commands below before a pull request.
 7. Summarize the changed files, commands run, and pass/fail results.
 
 Do not change CI or release configuration unless the task explicitly asks for it. Do not add debug prints as a test-discovery technique.
@@ -61,6 +61,25 @@ Focused run:
 ```sh
 ctest --test-dir build/dev -R '^test_mk(clean|validator|parts)_unit$' --output-on-failure
 ```
+
+## Local TDD verification
+
+`scripts/verify-tdd.sh` configures a CMake preset when its cache is missing, builds, runs CTest, and checks formatting without modifying files. On Windows, run it under Git Bash so the Bash script and the multi-config `--config Release` / `-C Release` flags work.
+
+During a red-green loop, pass the focused test name or regex:
+
+```sh
+./scripts/verify-tdd.sh test_mkclean_unit
+```
+
+Before opening a pull request:
+
+```sh
+./scripts/verify-tdd.sh
+./scripts/verify-tdd.sh --sanitizers
+```
+
+The default preset is `dev`. `--sanitizers` selects `asan-ubsan`. A test filter that matches nothing is a failure. If `clang-format` is not installed, the script prints a notice and continues; `--require-format` or `CI=true` fails instead.
 
 ## Build and test
 

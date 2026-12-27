@@ -18,6 +18,9 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "verify-tdd.sh")
 PYTHON = sys.executable
+BASH = shutil.which("bash")
+if BASH is None:
+    raise RuntimeError("bash is required")
 
 DISPATCH = r"""
 import json
@@ -198,7 +201,7 @@ class VerifyTddTests(unittest.TestCase):
         if env:
             merged.update(env)
         return subprocess.run(
-            ["bash", SCRIPT, *args],
+            [BASH, SCRIPT, *args],
             cwd=cwd or self.repo,
             env=merged,
             capture_output=True,
