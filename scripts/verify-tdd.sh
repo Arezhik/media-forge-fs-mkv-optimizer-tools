@@ -341,3 +341,7 @@ else
 fi
 
 printf '%s\n' "verify-tdd: ok"
+# Optional TDD retrospective (only on full-suite runs / closeout)
+if [ -z "$filter" ] && [ -x "./scripts/run-tdd-retro.sh" ]; then
+  ./scripts/run-tdd-retro.sh || true
+fi
