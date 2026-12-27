@@ -1566,6 +1566,8 @@ static int ApplyBufferOption(tchar_t* Path, int* Index, const tchar_t* Name,
     return 0;
 }
 
+// --- MEDIA-FORGE FORK START: allow unit test inclusion ---
+#ifndef UNIT_TESTING
 #if defined(TARGET_WIN) && defined(UNICODE)
 int wmain(int argc, const wchar_t *argv[])
 #else
@@ -3381,3 +3383,5 @@ exit:
 
     return Result;
 }
+#endif
+// --- MEDIA-FORGE FORK END ---

@@ -54,7 +54,13 @@ Do not retroactively mark existing fork changes.
 
 ## Unit tests
 
-Phase 2 adds the Unity harness. It is not in this tree yet. The seam is to include one tool's `.c` file directly into a Unity test and exclude that tool's entry point with `#ifndef UNIT_TESTING`. Do not claim the harness already exists.
+Phase 2 vendors ThrowTheSwitch/Unity v2.7.0 in `tests/third_party/unity/` and builds it as the `unity` static library. `tests/CMakeLists.txt` registers `test_mkclean_unit`, `test_mkvalidator_unit`, and `test_mkparts_unit` through `mf_add_unity_test`. Each test defines `UNIT_TESTING` and includes one tool `.c` file. That tool's entry point stays in the upstream file, wrapped in `#ifndef UNIT_TESTING`. Do not define `UNIT_TESTING` on the CLI targets.
+
+Focused run:
+
+```sh
+ctest --test-dir build/dev -R '^test_mk(clean|validator|parts)_unit$' --output-on-failure
+```
 
 ## Build and test
 
