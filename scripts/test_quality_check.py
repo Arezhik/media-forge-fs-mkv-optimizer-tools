@@ -330,11 +330,23 @@ class QualityCheckScriptTests(unittest.TestCase):
             "tests/unit/test_mkvalidator_unit.c",
         ]
         tidy_files = [row["args"][-1] for row in self.cmds("clang-tidy")]
-        cpp_files = [row["args"][-1] for row in self.cmds("cppcheck")]
+        cpp_files = []
+        for row in self.cmds("cppcheck"):
+            filtered = [
+                arg.split("=", 1)[1]
+                for arg in row["args"]
+                if arg.startswith("--file-filter=")
+            ]
+            self.assertEqual(filtered, [row["args"][-1].split("=", 1)[1]])
+            cpp_files.append(filtered[0])
         self.assertEqual(tidy_files, expected)
         self.assertEqual(cpp_files, expected)
-        for row in self.cmds("clang-tidy"):
-            self.assertEqual(row["args"][:3], ["-p", "build/dev", "--"])
+        for row, path in zip(self.cmds("clang-tidy"), expected):
+            # clang-tidy uses "--" to start extra compiler arguments, so the
+            # translation unit is a positional argument and is not placed after it.
+            self.assertEqual(row["args"][:2], ["-p", "build/dev"])
+            self.assertEqual(row["args"][-1], path)
+            self.assertNotIn("--", row["args"])
         for row, path in zip(self.cmds("cppcheck"), expected):
             self.assertIn("--enable=warning,performance,portability", row["args"])
             self.assertIn("--error-exitcode=1", row["args"])
@@ -342,7 +354,8 @@ class QualityCheckScriptTests(unittest.TestCase):
             self.assertIn("--template=gcc", row["args"])
             self.assertIn("--project=build/dev/compile_commands.json", row["args"])
             self.assertIn("--file-filter=" + path, row["args"])
-            self.assertEqual(row["args"][-1], path)
+            # A positional source next to --project makes cppcheck exit with an error.
+            self.assertNotIn(path, row["args"])
         self.assertEqual(self.cmds("clang-format"), [])
 
     def test_analyze_pulls_in_unit_test_that_includes_changed_upstream(self):
@@ -476,6 +489,36 @@ class QualityCheckScriptTests(unittest.TestCase):
             "excluded pre-existing upstream finding: mkparts/mkparts.c:1:1: warning: legacy [bugprone-foo]",
             proc.stdout,
         )
+
+    def test_normalizes_dotdot_upstream_include_path(self):
+        self.write("mkparts/mkparts.c", "int line1(void){return 1;}\nint line2(void){return 1;}\n")
+        self.write(
+            "tests/unit/test_mkparts_unit.c",
+            '#include "mkparts.c"\nint test_parts(void){return 1;}\n',
+        )
+        base = self.commit("base")
+        self.write(
+            "tests/unit/test_mkparts_unit.c",
+            '#include "mkparts.c"\nint test_parts(void){return 2;}\n',
+        )
+        self.commit("change")
+        abs_path = os.path.join(
+            self.repo, "tests", "unit", "..", "..", "mkparts", "mkparts.c"
+        )
+        diag = "%s:1:1: warning: legacy [bugprone-foo]\n" % abs_path
+        proc = self.run_script(
+            "--mode",
+            "analyze",
+            "--base",
+            base,
+            env_extra={"STUB_TIDY_STDOUT": diag, "STUB_TIDY_EXIT": "1"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(
+            "excluded pre-existing upstream finding: mkparts/mkparts.c:1:1: warning: legacy [bugprone-foo]",
+            proc.stdout,
+        )
+        self.assertNotIn("quality-check: finding:", proc.stderr)
 
     def test_vendored_finding_does_not_fail(self):
         self.write("tests/unit/test_mkclean_unit.c", "int test_clean(void){return 1;}\n")

@@ -93,10 +93,11 @@ jobs:
           fi
           echo "mkclean binary: ${bin}"
           if [ -z "$bin" ] || [ ! -f "$bin" ]; then
-            echo "WARNING: mkclean binary not found; linkage check is informational"
-            exit 0
+            echo "error: mkclean binary not found; sanitizers were not enabled"
+            exit 1
           fi
           count="$(nm "$bin" 2>/dev/null | grep -c __asan || true)"
+          count="${count:-0}"
           echo "nm __asan symbol count: ${count}"
           nm "$bin" 2>/dev/null | grep -E '__asan|asan_' | head -n 20 || true
           if command -v ldd >/dev/null 2>&1; then
@@ -105,6 +106,66 @@ jobs:
           if command -v otool >/dev/null 2>&1; then
             otool -L "$bin" | grep -i asan || true
           fi
+          if [ "$count" -eq 0 ]; then
+            echo "error: sanitizers were not enabled (no __asan symbols in ${bin})"
+            exit 1
+          fi
 
       - name: Test
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:strict_string_checks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: ctest --test-dir build/asan-ubsan -C Release --output-on-failure
+
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install analysis tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang-tidy clang-format cppcheck
+          clang-tidy --version
+          clang-format --version
+          cppcheck --version
+
+      - name: Configure
+        run: cmake --preset dev
+
+      - name: Resolve diff base
+        id: diffbase
+        shell: bash
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            if git rev-parse --verify --quiet "HEAD~1" >/dev/null; then
+              base="HEAD~1"
+            else
+              base="HEAD"
+            fi
+          fi
+          if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            echo "error: diff base ${base} is not in this checkout"
+            exit 1
+          fi
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+          echo "diff base: ${base}"
+
+      - name: Formatting
+        shell: bash
+        run: ./scripts/quality-check.sh --mode format --require-tools --base "${{ steps.diffbase.outputs.base }}"
+
+      - name: Static analysis
+        shell: bash
+        run: ./scripts/quality-check.sh --mode analyze --require-tools --base "${{ steps.diffbase.outputs.base }}"
