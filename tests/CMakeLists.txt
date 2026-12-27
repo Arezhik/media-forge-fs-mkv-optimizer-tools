@@ -209,3 +209,42 @@ if(NOT ENABLE_SANITIZERS AND NOT MSVC)
         set_tests_properties(ebml_lace_oom PROPERTIES TIMEOUT 60)
     endif()
 endif()
+
+# ThrowTheSwitch/Unity v2.7.0, vendored under tests/third_party/unity.
+# Pinned for offline builds. Do not FetchContent this dependency.
+set(MF_UNITY_TAG "v2.7.0")
+
+add_library(unity STATIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unity/unity.c")
+set_target_properties(unity PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+target_include_directories(unity SYSTEM PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unity")
+
+# Phase 4 fills this in. Phase 2 adds no flags, so an included upstream
+# translation unit keeps the DEV_MODE set and nothing stricter.
+function(mf_strict_warnings target)
+    if(NOT TARGET "${target}")
+        message(FATAL_ERROR "mf_strict_warnings: no target ${target}")
+    endif()
+endfunction()
+
+# test_name, source_file, tool (mkclean, mkvalidator, or mkparts).
+# The test source defines UNIT_TESTING and includes that tool's .c.
+# The CLI targets never define UNIT_TESTING.
+function(mf_add_unity_test test_name source_file tool)
+    add_executable("${test_name}" "${source_file}")
+    set_target_properties("${test_name}" PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    target_include_directories("${test_name}" PRIVATE
+        "${CMAKE_BINARY_DIR}/${tool}"
+        "${CMAKE_SOURCE_DIR}/${tool}")
+    target_link_libraries("${test_name}" PRIVATE unity matroska2 ebml2 corec)
+    if(tool STREQUAL "mkclean" AND CONFIG_CODEC_HELPER)
+        target_link_libraries("${test_name}" PRIVATE $<BUILD_INTERFACE:tremor>)
+    endif()
+    mf_strict_warnings("${test_name}")
+    add_test(NAME "${test_name}" COMMAND "${test_name}")
+    set_tests_properties("${test_name}" PROPERTIES TIMEOUT 30)
+endfunction()
+
+mf_add_unity_test(test_mkclean_unit unit/test_mkclean_unit.c mkclean)
+mf_add_unity_test(test_mkvalidator_unit unit/test_mkvalidator_unit.c mkvalidator)
+mf_add_unity_test(test_mkparts_unit unit/test_mkparts_unit.c mkparts)
