@@ -1,5 +1,11 @@
 ---
-# Narrow, high-signal checks for new and changed fork files.
-# clang-analyzer-* plus selected bugprone memory checks.
-# Do not add readability-* or modernize-*. Do not set WarningsAsErrors.
-Checks: 'clang-analyzer-*,bugprone-sizeof-expression,bugprone-macro-parentheses,bugprone-suspicious-realloc-usage'
+# First-party gate for tests/unit and mf_* sidecars.
+# The leading '-*' keeps readability-* and modernize-* off.
+# HeaderFilterRegex is a POSIX extended regex, so a negative lookahead does
+# not exclude paths. '.*' shows an upstream .c file included by a Unity test.
+# ExcludeHeaderFilterRegex drops tests/third_party/, corec/, and vendored
+# libmatroska2 libraries. scripts/quality-check.sh still filters the remaining
+# included-upstream diagnostics by location.
+Checks: '-*,bugprone-*,clang-analyzer-*,cert-*,performance-*'
+HeaderFilterRegex: '.*'
+ExcludeHeaderFilterRegex: '(tests[/\\]third_party[/\\]|corec[/\\]|libmatroska2[/\\]tremor[/\\]|libmatroska2[/\\]lzokay[/\\]|libmatroska2[/\\]bzip2[/\\])'

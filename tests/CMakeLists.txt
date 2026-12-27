@@ -219,8 +219,8 @@ set_target_properties(unity PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 target_include_directories(unity SYSTEM PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unity")
 
-# Phase 4 fills this in. Phase 2 adds no flags, so an included upstream
 # scripts/test_verify_tdd.py drives scripts/verify-tdd.sh with stubbed tools.
+# scripts/test_quality_check.py drives scripts/quality-check.sh the same way.
 # UNIX-only: the harness needs Bash, and the Windows CI shell is not Git Bash.
 if(UNIX)
   find_program(MF_VERIFY_TDD_PYTHON NAMES python3 python)
@@ -230,14 +230,22 @@ if(UNIX)
       NAME test_verify_tdd
       COMMAND "${MF_VERIFY_TDD_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/test_verify_tdd.py")
     set_tests_properties(test_verify_tdd PROPERTIES TIMEOUT 180)
+    add_test(
+      NAME test_quality_check
+      COMMAND "${MF_VERIFY_TDD_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/test_quality_check.py")
+    set_tests_properties(test_quality_check PROPERTIES TIMEOUT 180)
   endif()
 endif()
 
-# translation unit keeps the DEV_MODE set and nothing stricter.
+# Unity test executables link mf_strict_warnings. The included upstream
+# translation unit suppresses the extra legacy warnings around its include.
+# Test code after the diagnostic pop keeps the strict set. This hook is not
+# applied to corec, libebml2, libmatroska2, vendored Unity, or the CLI tools.
 function(mf_strict_warnings target)
     if(NOT TARGET "${target}")
         message(FATAL_ERROR "mf_strict_warnings: no target ${target}")
     endif()
+    mf_apply_strict_warnings("${target}")
 endfunction()
 
 # test_name, source_file, tool (mkclean, mkvalidator, or mkparts).

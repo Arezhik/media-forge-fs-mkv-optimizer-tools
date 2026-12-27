@@ -122,6 +122,27 @@ Before a pull request:
 
 New fork `.c` and `.h` files are checked whole. Existing upstream files under `corec/`, `libebml2/`, `libmatroska2/`, `mkclean/`, `mkvalidator/`, and `mkparts/` are checked only on the changed lines. A newly added `mf_*` sidecar in those directories is checked whole. `tests/third_party/`, `libmatroska2/tremor/`, `libmatroska2/lzokay/`, and `libmatroska2/bzip2/` are left out. If `clang-format` is not installed, the script prints a notice and continues; `--require-format` or `CI=true` fails instead. The manual format and tidy commands below are the rule the script applies.
 
+## Scoped strict warnings
+
+`mf_strict_warnings` is an INTERFACE library defined in the root `CMakeLists.txt` before the subdirectories. Each C flag is added only when `check_c_compiler_flag` accepts it. MSVC gets `/W4`, `/we4013`, and `/we4133` the same way.
+
+`mf_apply_strict_warnings(target)` links that interface onto one fork target. `mf_add_sidecar_library(name sources...)` creates a static library for an `mf_*` sidecar and applies the strict flags to that library only. Link the sidecar library into the CLI executable. Do not link `mf_strict_warnings` onto `corec`, `libebml2`, `libmatroska2`, vendored Unity, or an upstream CLI target. There is no `mf_*` sidecar in the tree yet; the helper is the way to add one.
+
+Unity tests call `mf_apply_strict_warnings`. The included upstream `.c` file is wrapped in a diagnostic push/pop that suppresses `-Wshadow`, `-Wformat=2`, `-Wundef`, `-Wcast-align`, and `-Wwrite-strings`, plus the MSVC equivalents, for that include only. Code after the pop keeps the strict warnings. Do not pass `-w` and do not disable warnings for a whole target.
+
+## Quality gate
+
+`./scripts/quality-check.sh` is the formatting and static-analysis gate. The CI `quality` job runs it in two steps after installing `clang-format`, `clang-tidy`, and `cppcheck`.
+
+```sh
+./scripts/quality-check.sh --mode format --require-tools --base <ref>
+./scripts/quality-check.sh --mode analyze --require-tools --base <ref>
+```
+
+Formatting matches `scripts/verify-tdd.sh`. Added files and changed first-party files, including `mf_*` sidecars, get `clang-format --dry-run --Werror` on the whole file. Changed lines of upstream files go through `clang-format-diff` without `-i`. Vendored trees are skipped.
+
+Analysis runs `clang-tidy -p build/dev <file>` and `cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c17` on changed `tests/unit/*.c` and `mf_*.c` files. The source path is a positional `clang-tidy` argument: text after `--` is extra compiler options, not a translation unit. When `build/dev/compile_commands.json` exists, cppcheck uses `--project` and `--file-filter` and does not also take the source path, because that combination is an error. A unit test or sidecar that `#include`s a changed file is analyzed as well. `HeaderFilterRegex` shows an included upstream `.c` file; `ExcludeHeaderFilterRegex` drops `tests/third_party/`, `corec/`, and vendored libraries. Findings in the first-party file fail the gate. Findings on changed lines of upstream files fail the gate. Other upstream findings are printed as `excluded pre-existing upstream finding` and do not fail. A path such as `tests/unit/../../mkclean/mkclean.c` is normalized before that decision. cppcheck is given `--suppress=normalCheckLevelMaxBranches` because that id is its notice that an included upstream translation unit exceeds the default branch limit, not a defect in the test. A missing tool prints a notice and continues unless `--require-tools` or `CI=true`.
+
 ## clang-format and clang-tidy on changed files only
 
 Both tools read the config at the repo root. Run them on files added or changed relative to `origin/master`. The diff filter `ACMRT` is added, copied, modified, renamed, and type changed. Deleted paths are left out.
@@ -135,7 +156,7 @@ Both tools read the config at the repo root. Run them on files added or changed 
 - `ColumnLimit: 100`
 - `AllowShortFunctionsOnASingleLine: Empty` (a function shares one line only when its body is empty)
 
-`.clang-tidy` enables `clang-analyzer-*`, `bugprone-sizeof-expression`, `bugprone-macro-parentheses`, and `bugprone-suspicious-realloc-usage`. It does not enable `readability-*` or `modernize-*`. `WarningsAsErrors` is unset, so tidy reports findings and does not fail the process for them.
+`.clang-tidy` enables `bugprone-*`, `clang-analyzer-*`, `cert-*`, and `performance-*`, and starts from `-*` so `readability-*` and `modernize-*` stay off. Disable an extra check only with a documented reason. `HeaderFilterRegex` is `.*` because the option is a POSIX extended regex and does not support lookahead. `ExcludeHeaderFilterRegex` excludes `tests/third_party/`, `corec/`, and vendored `libmatroska2` libraries (`tremor/`, `lzokay/`, `bzip2/`). The tidy config does not promote findings to process errors; `scripts/quality-check.sh` decides which diagnostics fail.
 
 ### clang-format
 

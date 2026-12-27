@@ -77,9 +77,12 @@ Before opening a pull request:
 ```sh
 ./scripts/verify-tdd.sh
 ./scripts/verify-tdd.sh --sanitizers
+./scripts/quality-check.sh --require-tools
 ```
 
 The default preset is `dev`. `--sanitizers` selects `asan-ubsan`. A test filter that matches nothing is a failure. If `clang-format` is not installed, the script prints a notice and continues; `--require-format` or `CI=true` fails instead.
+
+`scripts/quality-check.sh` is the formatting and static-analysis gate. It reuses the `verify-tdd.sh` format rules and runs `clang-tidy` and `cppcheck` on changed `tests/unit/*.c` and `mf_*.c` files. Findings in included upstream code fail only on lines the diff changes. `mf_apply_strict_warnings` and `mf_add_sidecar_library` attach the `mf_strict_warnings` interface to those fork targets only.
 
 ## Build and test
 
@@ -109,7 +112,7 @@ ctest --test-dir build/asan-ubsan --output-on-failure
 
 The same configure, build, and `ctest --test-dir` pattern applies to `macos-arm64`, `macos-x86_64`, `windows-msvc`, and `mingw`. For a multi-config generator, pass `--config Release` to `cmake --build` and `-C Release` to `ctest`.
 
-Keep LeakSanitizer enabled where supported. Sanitizer jobs are intentionally non-fatal in current CI for known baseline findings, but a task change must not add a leak or sanitizer failure.
+Keep LeakSanitizer enabled where supported. The sanitizer job is blocking. Its test step sets `ASAN_OPTIONS=detect_leaks=1:strict_string_checks=1:halt_on_error=1` and `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`, and the job fails when the built binary has no AddressSanitizer symbols. A task change must not add a leak or sanitizer failure.
 
 On Windows, use the `windows-msvc` or `mingw` preset that matches the task. Do not assume a Windows toolchain is available locally.
 

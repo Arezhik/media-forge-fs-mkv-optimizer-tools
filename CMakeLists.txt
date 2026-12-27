@@ -102,6 +102,58 @@ if(ENABLE_SANITIZERS)
   endif()
 endif()
 
+# Scoped strict warnings for fork translation units only: Unity tests and
+# mf_* sidecar libraries. Do not link this interface onto corec, libebml2,
+# libmatroska2, vendored Unity, or an upstream CLI executable. Each flag is
+# added only when this compiler accepts it.
+add_library(mf_strict_warnings INTERFACE)
+set(_mf_strict_c_flags
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wshadow
+    -Wformat=2
+    -Wundef
+    -Wcast-align
+    -Wwrite-strings
+    -Wstrict-prototypes
+    -Werror=implicit-function-declaration
+    -Werror=incompatible-pointer-types)
+foreach(flagname ${_mf_strict_c_flags})
+  string(REPLACE "-" "_" TEST_RESULT ${flagname})
+  string(REPLACE "=" "_" TEST_RESULT ${TEST_RESULT})
+  check_c_compiler_flag(${flagname} MF_STRICT_${TEST_RESULT})
+  if(MF_STRICT_${TEST_RESULT})
+    target_compile_options(mf_strict_warnings INTERFACE ${flagname})
+  endif()
+endforeach()
+if(MSVC)
+  foreach(flagname /W4 /we4013 /we4133)
+    string(REPLACE "/" "_" TEST_RESULT ${flagname})
+    check_c_compiler_flag(${flagname} MF_STRICT_${TEST_RESULT})
+    if(MF_STRICT_${TEST_RESULT})
+      target_compile_options(mf_strict_warnings INTERFACE ${flagname})
+    endif()
+  endforeach()
+endif()
+unset(_mf_strict_c_flags)
+
+# mf_apply_strict_warnings(target) links the interface onto one fork target.
+# mf_add_sidecar_library(name sources...) builds an mf_* static library with
+# those flags. Link that library into the CLI target so the upstream CLI
+# objects are not compiled with the extra warnings.
+function(mf_apply_strict_warnings target)
+  if(NOT TARGET "${target}")
+    message(FATAL_ERROR "mf_apply_strict_warnings: no target ${target}")
+  endif()
+  target_link_libraries("${target}" PRIVATE mf_strict_warnings)
+endfunction()
+
+function(mf_add_sidecar_library name)
+  add_library("${name}" STATIC ${ARGN})
+  mf_apply_strict_warnings("${name}")
+endfunction()
+
 add_subdirectory("corec")
 add_subdirectory("libebml2")
 if(CONFIG_MATROSKA2)

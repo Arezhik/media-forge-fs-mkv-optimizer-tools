@@ -3,6 +3,12 @@
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4505) /* unreferenced local function */
+#pragma warning(disable : 4456) /* declaration hides previous local (-Wshadow) */
+#pragma warning(disable : 4457) /* declaration hides function parameter (-Wshadow) */
+#pragma warning(disable : 4668) /* undefined macro in #if (-Wundef) */
+#pragma warning(disable : 4366) /* unary & on unaligned data (-Wcast-align) */
+#pragma warning(disable : 4477) /* format string mismatch (-Wformat=2) */
+#pragma warning(disable : 4090) /* const mismatch (-Wwrite-strings) */
 #endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -10,10 +16,21 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-const-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wundef"
+#pragma GCC diagnostic ignored "-Wcast-align"
+#pragma GCC diagnostic ignored "-Wwrite-strings"
+/* -Wformat=2 enables the format warnings suppressed below. */
+#pragma GCC diagnostic ignored "-Wformat"
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+#pragma GCC diagnostic ignored "-Wformat-security"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wformat-y2k"
+#endif
 #endif
 
 #define UNIT_TESTING
-#include "../../mkparts/mkparts.c"
+#include "../../mkparts/mkparts.c" /* NOLINT(bugprone-suspicious-include) */
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -33,6 +50,7 @@ void setUp(void)
     Quiet = 0;
     ParserContext_Init(&Context, NULL, NULL, NULL);
     MATROSKA_Init(&Context);
+    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&ErrWriter, 0, sizeof(ErrWriter));
     StdErr = &ErrWriter;
     StdErr->Stream = (struct stream *)NodeSingleton(&Context, STDERR_ID);
