@@ -34,6 +34,8 @@ Vendored code stays untouched. Do not edit, reformat, or tidy:
 
 `.clang-format` describes new and changed fork files. It is not a request to restyle upstream history. Upstream sources often use tabs and their own brace layout. Leave that layout in place.
 
+When a change touches an upstream file, format and tidy only the changed lines. Do not run `clang-format -i` on the whole upstream file. A new inline edit in an upstream file is wrapped as described in `AGENTS.md` (`MEDIA-FORGE FORK START` / `MEDIA-FORGE FORK END`). Do not add those markers to fork edits that are already in the tree.
+
 ## Modules: one `.c` and one `.h`
 
 A module is a `.c` file plus its `.h`. There are no classes. `static` functions and `static` file-scope variables are private to that `.c`. Names declared in the header are the public surface.
@@ -46,6 +48,8 @@ Put new fork logic in a small, focused pair of files, and register the `.c` in t
 - tests
 
 Place the files beside the tool that uses them (`mkclean/`, `mkvalidator/`, `mkparts/`) or under `corec/tests/` when they are tests. Do not grow an upstream `.c` to hold that logic, and do not add a second build system.
+
+Name a substantial new feature `mf_<feature>.c` and `mf_<feature>.h`, and register the `.c` on the tool executable that uses it. Keep the `FORK_<MODULE>_H` include guard from the section below. A module that already has another name stays as it is.
 
 Register a helper by adding its `.c` to the existing executable in that tool's `CMakeLists.txt`:
 
@@ -116,7 +120,7 @@ Both tools read the config at the repo root. Run them on files added or changed 
 
 ### clang-format
 
-From the repo root, with a POSIX shell:
+From the repo root, with a POSIX shell. An added file is new fork code: format the whole file. A modified file, including an upstream source, is formatted only on the changed lines so the rest of that file keeps its layout. `clang-format-diff` ships with Clang (sometimes as `clang-format-diff.py`). Vendored trees are skipped.
 
 ```sh
 git diff --name-only --diff-filter=ACMRT origin/master -- '*.c' '*.h' |
@@ -126,25 +130,33 @@ while IFS= read -r f; do
     libmatroska2/tremor/*|libmatroska2/lzokay/*) continue ;;
   esac
   [ -f "$f" ] || continue
-  clang-format -i -- "$f"
+  status=$(git diff --name-status --diff-filter=ACMRT origin/master -- "$f")
+  case "$status" in
+    A*) clang-format -i -- "$f" ;;
+    *) git diff -U0 --no-color origin/master -- "$f" | clang-format-diff -i -p1 ;;
+  esac
 done
 ```
 
-To see diffs for a single file and write nothing:
+To check an added file and write nothing:
 
 ```sh
-clang-format --dry-run --Werror -- path/to/file.c
+clang-format --dry-run --Werror -- path/to/new_file.c
 ```
+
+To check a modified upstream file and write nothing, drop `-i` from the `clang-format-diff` command. Do not run `clang-format -i` on a modified upstream file. That rewrites lines the diff did not touch.
 
 ### clang-tidy
 
-`clang-tidy` needs the compilation database from the `dev` preset. Configure once:
+`clang-tidy` needs the compilation database. The hidden `base` preset sets `CMAKE_EXPORT_COMPILE_COMMANDS` to `ON`, and `dev` inherits it, so configure once:
 
 ```sh
-cmake --preset dev -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --preset dev
 ```
 
-That writes `build/dev/compile_commands.json`. Then check changed `.c` files. Headers are analyzed when a changed `.c` includes them. Running tidy on a header alone has no compile command and is the wrong target.
+That writes `build/dev/compile_commands.json` when the generator is Makefile or Ninja. Visual Studio generators do not write `compile_commands.json`. No extra `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` argument is required.
+
+Then check changed `.c` files. Headers are analyzed when a changed `.c` includes them. Running tidy on a header alone has no compile command and is the wrong target. Tidy an added `.c` file as a whole. For a modified file, pass `--line-filter` so the report is limited to the changed lines.
 
 ```sh
 git diff --name-only --diff-filter=ACMRT origin/master -- '*.c' '*.h' |
@@ -155,39 +167,89 @@ while IFS= read -r f; do
     libmatroska2/tremor/*|libmatroska2/lzokay/*) continue ;;
   esac
   [ -f "$f" ] || continue
-  clang-tidy -p build/dev -- "$f"
+  status=$(git diff --name-status --diff-filter=ACMRT origin/master -- "$f")
+  case "$status" in
+    A*) clang-tidy -p build/dev -- "$f" ;;
+    *)
+      filter=$(git diff -U0 --no-color origin/master -- "$f" | python3 -c '
+import json, sys
+path = sys.argv[1]
+ranges = []
+for line in sys.stdin:
+    if not line.startswith("@@"):
+        continue
+    plus = line.split()[2][1:]
+    if "," in plus:
+        start_s, count_s = plus.split(",", 1)
+        start, count = int(start_s), int(count_s)
+    else:
+        start, count = int(plus), 1
+    if count > 0:
+        ranges.append([start, start + count - 1])
+print(json.dumps([{"name": path, "lines": ranges}]))
+' "$f")
+      clang-tidy -p build/dev --line-filter="$filter" -- "$f"
+      ;;
+  esac
 done
 ```
 
-Findings are for that file (and the headers it includes), not for the rest of the tree.
+Findings for a modified file are the changed lines (and the headers included while compiling that file), not the rest of the tree.
 
 ### PowerShell on Windows 10
 
-Format:
+Format added files as a whole. Format only the changed lines of a modified file:
 
 ```powershell
 git diff --name-only --diff-filter=ACMRT origin/master -- '*.c' '*.h' | ForEach-Object {
   if (-not $_) { return }
   if ($_ -like 'libmatroska2/tremor/*' -or $_ -like 'libmatroska2/lzokay/*') { return }
   if (-not (Test-Path -LiteralPath $_)) { return }
-  clang-format -i -- $_
+  $status = git diff --name-status --diff-filter=ACMRT origin/master -- $_
+  if ($status -like 'A*') {
+    clang-format -i -- $_
+  } else {
+    git diff -U0 --no-color origin/master -- $_ | clang-format-diff -i -p1
+  }
 }
 ```
 
-Tidy, after the same `cmake --preset dev -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`:
+Tidy, after `cmake --preset dev` (the `base` preset already exports compile commands for Makefile and Ninja generators; Visual Studio does not write `compile_commands.json`):
 
 ```powershell
 git diff --name-only --diff-filter=ACMRT origin/master -- '*.c' '*.h' | ForEach-Object {
   if (-not $_ -or $_ -notlike '*.c') { return }
   if ($_ -like 'libmatroska2/tremor/*' -or $_ -like 'libmatroska2/lzokay/*') { return }
   if (-not (Test-Path -LiteralPath $_)) { return }
-  clang-tidy -p build/dev -- $_
+  $status = git diff --name-status --diff-filter=ACMRT origin/master -- $_
+  if ($status -like 'A*') {
+    clang-tidy -p build/dev -- $_
+  } else {
+    $filter = git diff -U0 --no-color origin/master -- $_ | python3 -c @'
+import json, sys
+path = sys.argv[1]
+ranges = []
+for line in sys.stdin:
+    if not line.startswith("@@"):
+        continue
+    plus = line.split()[2][1:]
+    if "," in plus:
+        start_s, count_s = plus.split(",", 1)
+        start, count = int(start_s), int(count_s)
+    else:
+        start, count = int(plus), 1
+    if count > 0:
+        ranges.append([start, start + count - 1])
+print(json.dumps([{"name": path, "lines": ranges}]))
+'@ $_
+    clang-tidy -p build/dev --line-filter="$filter" -- $_
+  }
 }
 ```
 
 ### Do not format the tree
 
-Never run `clang-format -i` across the whole tree. Do not use any of these:
+Never run `clang-format -i` across the whole tree, and never run it on a whole modified upstream file. Do not use any of these:
 
 ```sh
 clang-format -i .
@@ -195,4 +257,4 @@ find . \( -name '*.c' -o -name '*.h' \) -exec clang-format -i {} +
 git ls-files '*.c' '*.h' | xargs clang-format -i
 ```
 
-In-place format and tidy stay on the `git diff --name-only --diff-filter=ACMRT origin/master` list, with vendored `tremor/` and `lzokay/` skipped.
+Whole-file format is only for added fork files. Changed-line format and tidy stay on the `git diff --name-only --diff-filter=ACMRT origin/master` list, with vendored `tremor/` and `lzokay/` skipped.
