@@ -220,6 +220,19 @@ target_include_directories(unity SYSTEM PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unity")
 
 # Phase 4 fills this in. Phase 2 adds no flags, so an included upstream
+# scripts/test_verify_tdd.py drives scripts/verify-tdd.sh with stubbed tools.
+# UNIX-only: the harness needs Bash, and the Windows CI shell is not Git Bash.
+if(UNIX)
+  find_program(MF_VERIFY_TDD_PYTHON NAMES python3 python)
+  find_program(MF_VERIFY_TDD_BASH bash)
+  if(MF_VERIFY_TDD_PYTHON AND MF_VERIFY_TDD_BASH)
+    add_test(
+      NAME test_verify_tdd
+      COMMAND "${MF_VERIFY_TDD_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/test_verify_tdd.py")
+    set_tests_properties(test_verify_tdd PROPERTIES TIMEOUT 180)
+  endif()
+endif()
+
 # translation unit keeps the DEV_MODE set and nothing stricter.
 function(mf_strict_warnings target)
     if(NOT TARGET "${target}")
