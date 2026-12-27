@@ -141,6 +141,8 @@ static void CopyTo(struct stream *Input, struct stream *Output, filepos_t StartP
     if (!Quiet) TextWrite(StdErr,T("\r\n"));
 }
 
+// --- MEDIA-FORGE FORK START: allow unit test inclusion ---
+#ifndef UNIT_TESTING
 int main(int argc, const char *argv[])
 {
     int Result = 0;
@@ -341,3 +343,5 @@ exit:
 
     return Result;
 }
+#endif
+// --- MEDIA-FORGE FORK END ---
