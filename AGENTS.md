@@ -18,7 +18,7 @@ Read `CMakeLists.txt`, `CMakePresets.json`, `docs/fork-conventions.md`, and the 
 ## Work as a feature engineer
 
 1. Restate the exact behavior or bug, including the expected exit code, output, and file behavior.
-2. Gather context from the named files and existing tests. Read each relevant file once for orientation, then edit without repeatedly rediscovering the same code.
+2. Map, then slice. Before reading a large C or H file, run `python3 scripts/outline.py <file>` and read only the needed slice, at most 400 lines at a time. Read each named slice once, then edit.
 3. Write a short plan for a concrete change and test. For ambiguous or high-risk work, wait for approval before editing.
 4. Use existing patterns and make a small, focused change. Do not add dependencies or refactor unrelated code.
 5. Add or update the smallest test that proves the changed behavior.
@@ -29,42 +29,71 @@ Do not change CI or release configuration unless the task explicitly asks for it
 
 ## Fork and C rules
 
-- New fork behavior belongs in a small `.c` / `.h` pair and must be registered in an existing CMake target.
-- Do not split or reformat existing upstream files. Keep changes inside upstream files limited to the lines that must change.
+- Substantial new fork behavior belongs in an `mf_<feature>.c` / `mf_<feature>.h` pair beside the tool that uses it (`mkclean/`, `mkvalidator/`, or `mkparts/`) and must be registered in that tool's existing CMake target. Include guards stay `FORK_<MODULE>_H`. Existing unprefixed or already-prefixed fork modules do not need renaming.
+- Do not split or reformat existing upstream files. Keep changes inside an upstream file limited to the lines that must change.
+- Wrap each new inline modification in an upstream file with:
+
+```c
+// --- MEDIA-FORGE FORK START: <brief reason> ---
+// ... modified code ...
+// --- MEDIA-FORGE FORK END ---
+```
+
+Do not retroactively mark existing fork changes.
+
 - Do not modify vendored `libmatroska2/tremor/` or `libmatroska2/lzokay/`.
+- Do not edit generated `libmatroska2/` sources by hand. Change the corresponding generator in `spectool/` and regenerate. Do not edit generated `*_project.h` files; edit the `.h.in` templates.
 - Use C17. Keep GCC, Clang, MinGW, and MSVC behavior compatible.
 - Use platform guards for platform-specific code. Preserve macOS deployment and Windows path/UTF-8 behavior.
+- Never mix standard `malloc` / `free` with corec-managed objects. Create and destroy corec nodes with `NodeCreate` / `NodeDelete` (`corec/corec/node/nodebase.h`). Init and release corec arrays with `ArrayInit` / `ArrayClear` (`corec/corec/array/array.h`). Free each allocation with the API that owns it.
 - Check every allocation result. State which function owns and frees an allocating result.
 - On `realloc` failure, preserve the original pointer. Clean up partial allocations on later failure.
+- Use `tchar_t` and `T("...")` for cross-platform strings. Keep UTF-8 as the encoding for paths and CLI text, and keep Windows wide-character APIs inside guarded helpers.
 - Keep exit codes and existing CLI wording unchanged unless the task explicitly requests a change.
 - CLI output should be clear and deterministic. Errors should identify the relevant file, element, or position without exposing internal debug traces.
 
+## Unit tests
+
+Phase 2 adds the Unity harness. It is not in this tree yet. The seam is to include one tool's `.c` file directly into a Unity test and exclude that tool's entry point with `#ifndef UNIT_TESTING`. Do not claim the harness already exists.
+
 ## Build and test
 
-Configure and build the developer preset:
+Map a file before editing it:
+
+```sh
+python3 scripts/outline.py path/to/file.c
+```
+
+Configure, build, and run one test:
 
 ```sh
 cmake --preset dev
-cmake --build --preset dev
-ctest --test-dir build/dev --output-on-failure
+cmake --build --preset dev --parallel
+ctest --test-dir build/dev -R <test_name> --output-on-failure
 ```
 
-For AddressSanitizer and UndefinedBehaviorSanitizer coverage:
+The full `dev` suite is the same `ctest` command without `-R`.
+
+AddressSanitizer and UndefinedBehaviorSanitizer:
 
 ```sh
 cmake --preset asan-ubsan
-cmake --build --preset asan-ubsan
+cmake --build --preset asan-ubsan --parallel
 ctest --test-dir build/asan-ubsan --output-on-failure
 ```
 
+The same configure, build, and `ctest --test-dir` pattern applies to `macos-arm64`, `macos-x86_64`, `windows-msvc`, and `mingw`. For a multi-config generator, pass `--config Release` to `cmake --build` and `-C Release` to `ctest`.
+
 Keep LeakSanitizer enabled where supported. Sanitizer jobs are intentionally non-fatal in current CI for known baseline findings, but a task change must not add a leak or sanitizer failure.
 
-On Windows, use the `windows-msvc` or `mingw` preset that matches the task. Do not assume a Windows toolchain is available locally. Use `-C Release` when required by the generated build files.
+On Windows, use the `windows-msvc` or `mingw` preset that matches the task. Do not assume a Windows toolchain is available locally.
+
+The hidden `base` preset sets `CMAKE_EXPORT_COMPILE_COMMANDS` to `ON`, and every other preset inherits it. `cmake --preset dev` writes `build/dev/compile_commands.json` for Makefile and Ninja generators. Visual Studio generators do not write that file.
 
 ## Validation
 
 - Run the smallest relevant CTest test for focused work, then the relevant preset suite.
 - When changing corec helpers, also consider direct corec test binaries.
-- Run `clang-format` only on changed C/H files, never across the whole tree.
+- Run `clang-format` and `clang-tidy` only on changed C/H files, never across the whole tree. On a modified upstream file, check or format only the changed lines. Do not reformat the rest of an upstream file.
 - Run `clang-tidy` on changed `.c` files with `build/dev/compile_commands.json` available.
 - Follow `docs/fork-conventions.md` for exact formatting and tidy commands.
