@@ -209,7 +209,7 @@ while IFS= read -r f; do
   [ -f "$f" ] || continue
   status=$(git diff --name-status --diff-filter=ACMRT origin/master -- "$f")
   case "$status" in
-    A*) clang-tidy -p build/dev -- "$f" ;;
+    A*) clang-tidy -p build/dev "$f" ;;
     *)
       filter=$(git diff -U0 --no-color origin/master -- "$f" | python3 -c '
 import json, sys
@@ -228,7 +228,7 @@ for line in sys.stdin:
         ranges.append([start, start + count - 1])
 print(json.dumps([{"name": path, "lines": ranges}]))
 ' "$f")
-      clang-tidy -p build/dev --line-filter="$filter" -- "$f"
+      clang-tidy -p build/dev --line-filter="$filter" "$f"
       ;;
   esac
 done
@@ -263,7 +263,7 @@ git diff --name-only --diff-filter=ACMRT origin/master -- '*.c' '*.h' | ForEach-
   if (-not (Test-Path -LiteralPath $_)) { return }
   $status = git diff --name-status --diff-filter=ACMRT origin/master -- $_
   if ($status -like 'A*') {
-    clang-tidy -p build/dev -- $_
+    clang-tidy -p build/dev $_
   } else {
     $filter = git diff -U0 --no-color origin/master -- $_ | python3 -c @'
 import json, sys
@@ -282,7 +282,7 @@ for line in sys.stdin:
         ranges.append([start, start + count - 1])
 print(json.dumps([{"name": path, "lines": ranges}]))
 '@ $_
-    clang-tidy -p build/dev --line-filter="$filter" -- $_
+    clang-tidy -p build/dev --line-filter="$filter" $_
   }
 }
 ```
