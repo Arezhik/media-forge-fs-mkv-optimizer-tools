@@ -55,6 +55,13 @@ if(DEV_MODE)
                           -wd4100 # unreferenced formal parameter
                           -wd4200 # nonstandard extension used: zero-sized array in struct/union
                           )
+  # MinGW gcc links libssp only when a stack-protector flag is on the link
+  # line. add_compile_options does not pass this flag through, so DEV_MODE
+  # builds fail with undefined __stack_chk_fail unless the linker sees it too.
+  # HAVE_FLAG__fstack_protector_strong is the cache result from the check above.
+  if(MINGW AND HAVE_FLAG__fstack_protector_strong)
+    add_link_options(-fstack-protector-strong)
+  endif()
 endif()
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)

@@ -13,6 +13,11 @@ configure_file(mkvalidator_project.h.in mkvalidator_project.h)
 target_include_directories("mkvalidator" PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries("mkvalidator" PUBLIC "matroska2" "ebml2" "corec")
 
+# MinGW's default startup calls main. -municode selects wmain.
+if(MINGW)
+  target_link_options(mkvalidator PRIVATE "-municode")
+endif()
+
 # Source packaging script
 configure_file(pkg.sh.in pkg.sh)
 configure_file(src.br.in src.br)

@@ -17,6 +17,11 @@ if (CONFIG_CODEC_HELPER)
   target_link_libraries("mkclean" PRIVATE $<BUILD_INTERFACE:tremor>)
 endif(CONFIG_CODEC_HELPER)
 
+# MinGW's default startup calls main. -municode selects wmain.
+if(MINGW)
+  target_link_options(mkclean PRIVATE "-municode")
+endif()
+
 # Source packaging script
 configure_file(pkg.sh.in pkg.sh)
 configure_file(src.br.in src.br)
