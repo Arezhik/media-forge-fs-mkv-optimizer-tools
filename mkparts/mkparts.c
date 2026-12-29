@@ -183,14 +183,17 @@ int main(int argc, const char *argv[])
 	{
 // --- MEDIA-FORGE FORK START: wide argv so Windows opens non-ASCII paths ---
 #if defined(TARGET_WIN) && defined(UNICODE)
-	    Node_FromWcs(&p,Path,TSIZEOF(Path),argv[i]);
+        Node_FromWcs(&p, Path, TSIZEOF(Path), argv[i]);
 #else
-	    Node_FromStr(&p,Path,TSIZEOF(Path),argv[i]);
+        Node_FromStr(&p, Path, TSIZEOF(Path), argv[i]);
 #endif
-// --- MEDIA-FORGE FORK END ---
-		if (tcsisame_ascii(Path,T("--split"))) Split = 1;
-		else if (tcsisame_ascii(Path,T("--version"))) ShowVersion = 1;
-		else if (tcsisame_ascii(Path,T("--quiet"))) Quiet = 1;
+        // --- MEDIA-FORGE FORK END ---
+        if (tcsisame_ascii(Path, T("--split")))
+            Split = 1;
+        else if (tcsisame_ascii(Path, T("--version")))
+            ShowVersion = 1;
+        else if (tcsisame_ascii(Path, T("--quiet")))
+            Quiet = 1;
         else if (tcsisame_ascii(Path,T("--help")) || tcsisame_ascii(Path,T("-h"))) {ShowVersion = 1; ShowUsage = 1;}
 		else if (i<argc-1) TextPrintf(StdErr,T("Unknown parameter '%s'\r\n"),Path);
 	}
@@ -219,11 +222,11 @@ int main(int argc, const char *argv[])
 
 // --- MEDIA-FORGE FORK START: wide argv so Windows opens non-ASCII paths ---
 #if defined(TARGET_WIN) && defined(UNICODE)
-    Node_FromWcs(&p,Path,TSIZEOF(Path),argv[argc-1]);
+    Node_FromWcs(&p, Path, TSIZEOF(Path), argv[argc - 1]);
 #else
     Node_FromStr(&p,Path,TSIZEOF(Path),argv[argc-1]);
 #endif
-// --- MEDIA-FORGE FORK END ---
+    // --- MEDIA-FORGE FORK END ---
     Input = StreamOpen(&p,Path,SFLAG_RDONLY/*|SFLAG_BUFFERED*/);
     if (!Input)
     {
