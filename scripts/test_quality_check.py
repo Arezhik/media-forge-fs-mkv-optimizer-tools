@@ -809,6 +809,73 @@ class QualityGateConfigTests(unittest.TestCase):
             block.append(line)
         return "\n".join(block)
 
+    def _codeql_action_refs(self, raw):
+        refs = []
+        for line in raw.splitlines():
+            code = line.split("#", 1)[0].strip()
+            if "github/codeql-action/" in code:
+                refs.append(code)
+        return refs
+
+    def _codeql_action_major(self, ref):
+        marker = "@v"
+        index = ref.rfind(marker)
+        self.assertGreater(index, -1, ref)
+        digits = []
+        for char in ref[index + len(marker) :]:
+            if not char.isdigit():
+                break
+            digits.append(char)
+        self.assertTrue(digits, ref)
+        return int("".join(digits))
+
+    def _workflow_permissions_block(self, raw):
+        lines = raw.splitlines()
+        start = None
+        for index, line in enumerate(lines):
+            if line.split("#", 1)[0].rstrip() == "permissions:":
+                start = index
+                break
+        if start is None:
+            return ""
+        block = [lines[start]]
+        for line in lines[start + 1 :]:
+            stripped = line.split("#", 1)[0]
+            if stripped.strip() and not stripped[0].isspace():
+                break
+            block.append(line)
+        return "\n".join(block)
+
+    def _codeql_permission_text(self, raw):
+        granted = []
+        for block in (self._job_block(raw, "analyze"), self._workflow_permissions_block(raw)):
+            code = "\n".join(line.split("#", 1)[0] for line in block.splitlines())
+            if "permissions:" in code:
+                granted.append(code)
+        return "\n".join(granted)
+
+    def test_codeql_workflow_uses_supported_action_and_upload_permissions(self):
+        raw = self.read(".github/workflows/codeql-analysis.yml")
+        with self.subTest("codeql-action version"):
+            refs = self._codeql_action_refs(raw)
+            self.assertGreaterEqual(len(refs), 3, refs)
+            for ref in refs:
+                with self.subTest(ref):
+                    major = self._codeql_action_major(ref)
+                    self.assertFalse(
+                        major in (1, 2),
+                        "codeql-action @v1 and @v2 are deprecated: %s" % ref,
+                    )
+                    self.assertGreaterEqual(
+                        major,
+                        3,
+                        "every github/codeql-action reference must use @v4 or at least @v3: %s" % ref,
+                    )
+        text = self._codeql_permission_text(raw)
+        for grant in ("security-events: write", "actions: read", "contents: read"):
+            with self.subTest(grant):
+                self.assertIn(grant, text)
+
     def test_ci_has_one_quality_job(self):
         raw = self.read(".github/workflows/ci.yml")
         self.assertEqual(raw.count("\n  quality:"), 1)
