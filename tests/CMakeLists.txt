@@ -57,6 +57,8 @@ add_mkv_test(mkclean_unicode_nfc)
 add_mkv_test(mkclean_unicode_nfd)
 add_mkv_test(mkclean_unicode_endash)
 add_mkv_test(mkclean_unicode_jp)
+# Issue #119. One segment under an NFD name. Same exit and warning as the ASCII case.
+add_mkv_test(mkparts_unicode_nfd)
 
 # Issue #7. codec-private trial: success still compresses; a null malloc skips it.
 add_executable(mkclean_codecprivate_oom "${CMAKE_SOURCE_DIR}/mkclean/mkclean.c")
