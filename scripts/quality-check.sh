@@ -103,6 +103,15 @@ if [ "${CI:-}" = "true" ]; then
 fi
 
 root=$(git rev-parse --show-toplevel)
+# pwd -P and git can disagree when a parent is a symlink (macOS /var ->
+# /private/var, or a Git Bash drive mount). Compare diagnostics against the
+# same physical path the shell uses for pwd -P.
+if [ -d "$root" ]; then
+  _root_phys=$(cd -P "$root" 2>/dev/null && pwd -P || true)
+  if [ -n "$_root_phys" ]; then
+    root=$_root_phys
+  fi
+fi
 cd "$root"
 
 if [ -z "$build_dir" ]; then
@@ -253,20 +262,75 @@ is_first_party_path() {
 }
 
 normalize_path() {
-  # clang-tidy prints included sources as ".../tests/unit/../../mkparts/mkparts.c".
-  # Collapse "." and ".." so that path is classified as upstream, not first-party.
+  # clang-tidy prints included sources as ".../tests/unit/../../mkparts/mkparts.c"
+  # or as an absolute path through a symlinked temp dir (/var vs /private/var).
+  # Resolve an existing directory, then collapse "." and ".." so the path is
+  # classified as upstream, not first-party. Bash 3.2: no realpath(1).
   _p=$1
   _p=${_p%$'\r'}
+  _p=${_p//\\//}
+
+  _rdir=${_p%/*}
+  _rbase=${_p##*/}
+  if [ "$_rdir" = "$_p" ]; then
+    _rdir=.
+  fi
+  if [ -d "$_rdir" ]; then
+    _rabs=$(cd -P "$_rdir" 2>/dev/null && pwd -P || true)
+    if [ -n "$_rabs" ]; then
+      if [ -z "$_rbase" ] || [ "$_rbase" = "." ]; then
+        _p=$_rabs
+      else
+        _p="$_rabs/$_rbase"
+      fi
+    fi
+  fi
+
+  # Tools may print C:/repo/file.c while pwd -P prints /c/repo or
+  # /cygdrive/c/repo. Rewrite only a drive-letter form so both sides match.
+  _rootcmp=$root
   case "$_p" in
-    "$root"/*) _p=${_p#"$root"/} ;;
+    [A-Za-z]:/*)
+      _letter=$(printf '%.1s' "$_p" | tr '[:upper:]' '[:lower:]')
+      _rest=${_p#?:}
+      case "$_rootcmp" in
+        /cygdrive/[A-Za-z]/*)
+          _p="/cygdrive/$_letter$_rest"
+          ;;
+        /[A-Za-z]/*)
+          _first=${_rootcmp#/}
+          _first=${_first%%/*}
+          if [ "$_first" = "$_letter" ]; then
+            _p="/$_letter$_rest"
+          fi
+          ;;
+        [A-Za-z]:/*)
+          _rletter=$(printf '%.1s' "$_rootcmp" | tr '[:upper:]' '[:lower:]')
+          _rootcmp="/$_rletter${_rootcmp#?:}"
+          _p="/$_letter$_rest"
+          ;;
+      esac
+      ;;
+  esac
+
+  case "$_p" in
+    "$_rootcmp"/*) _p=${_p#"$_rootcmp"/} ;;
   esac
   case "$_p" in
     ./*) _p=${_p#./} ;;
   esac
+
+  _absolute=0
+  case "$_p" in
+    //*) _absolute=2 ;;
+    /*) _absolute=1 ;;
+  esac
+
   _out=""
   _oldifs=$IFS
   IFS=/
   set -f
+  # shellcheck disable=SC2086
   for _part in $_p; do
     case "$_part" in
       ""|.)
@@ -289,6 +353,11 @@ normalize_path() {
   done
   set +f
   IFS=$_oldifs
+  if [ "$_absolute" -eq 2 ]; then
+    _out="//$_out"
+  elif [ "$_absolute" -eq 1 ]; then
+    _out="/$_out"
+  fi
   printf '%s\n' "$_out"
 }
 

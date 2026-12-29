@@ -520,6 +520,74 @@ class QualityCheckScriptTests(unittest.TestCase):
         )
         self.assertNotIn("quality-check: finding:", proc.stderr)
 
+    def test_normalizes_symlink_temp_dir_absolute_and_dotdot(self):
+        # macOS temp dirs live under /var, which is a symlink to /private/var.
+        # A diagnostic that still contains the symlink must collapse to the
+        # same repo-relative path as one that contains ".." through that link.
+        base = self.tmp.name
+        physical = os.path.join(base, "private", "var", "folders", "repo")
+        os.makedirs(physical)
+        link = os.path.join(base, "var")
+        try:
+            os.symlink(os.path.join("private", "var"), link)
+        except OSError as exc:
+            self.skipTest("symlink unavailable: %s" % exc)
+        self.repo = os.path.join(link, "folders", "repo")
+        subprocess.check_call(
+            ["git", "init", "-b", "master"],
+            cwd=self.repo,
+            env=self.git_env,
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "config", "user.email", "test@example.com"],
+            cwd=self.repo,
+            env=self.git_env,
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "config", "user.name", "Test"],
+            cwd=self.repo,
+            env=self.git_env,
+            stdout=subprocess.DEVNULL,
+        )
+        self.write("mkparts/mkparts.c", "int line1(void){return 1;}\nint line2(void){return 1;}\n")
+        self.write(
+            "tests/unit/test_mkparts_unit.c",
+            '#include "mkparts.c"\nint test_parts(void){return 1;}\n',
+        )
+        base_rev = self.commit("base")
+        self.write(
+            "tests/unit/test_mkparts_unit.c",
+            '#include "mkparts.c"\nint test_parts(void){return 2;}\n',
+        )
+        self.commit("change")
+        logical = os.path.join(self.repo, "mkparts", "mkparts.c")
+        dotdot = os.path.join(self.repo, "tests", "unit", "..", "..", "mkparts", "mkparts.c")
+        logical_slash = logical.replace("\\", "/")
+        self.assertTrue(os.path.isabs(logical), logical)
+        self.assertIn("/var/folders/", logical_slash)
+        self.assertNotIn("/private/var/", logical_slash)
+        self.assertIn("..", dotdot)
+        diag = (
+            "%s:1:1: warning: legacy [bugprone-foo]\n%s:1:1: warning: legacy [bugprone-foo]\n"
+            % (logical, dotdot)
+        )
+        proc = self.run_script(
+            "--mode",
+            "analyze",
+            "--base",
+            base_rev,
+            env_extra={"STUB_TIDY_STDOUT": diag, "STUB_TIDY_EXIT": "1"},
+        )
+        excluded = (
+            "excluded pre-existing upstream finding: "
+            "mkparts/mkparts.c:1:1: warning: legacy [bugprone-foo]"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.count(excluded), 2, proc.stdout + proc.stderr)
+        self.assertNotIn("quality-check: finding:", proc.stderr)
+
     def test_vendored_finding_does_not_fail(self):
         self.write("tests/unit/test_mkclean_unit.c", "int test_clean(void){return 1;}\n")
         base = self.commit("base")
