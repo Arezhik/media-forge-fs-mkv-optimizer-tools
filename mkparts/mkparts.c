@@ -143,7 +143,13 @@ static void CopyTo(struct stream *Input, struct stream *Output, filepos_t StartP
 
 // --- MEDIA-FORGE FORK START: allow unit test inclusion ---
 #ifndef UNIT_TESTING
+// --- MEDIA-FORGE FORK START: wide argv so Windows opens non-ASCII paths ---
+#if defined(TARGET_WIN) && defined(UNICODE)
+int wmain(int argc, const wchar_t *argv[])
+#else
 int main(int argc, const char *argv[])
+#endif
+// --- MEDIA-FORGE FORK END ---
 {
     int Result = 0;
     int ShowUsage = 0;
@@ -175,7 +181,13 @@ int main(int argc, const char *argv[])
 
 	for (i=1;i<argc;++i)
 	{
+// --- MEDIA-FORGE FORK START: wide argv so Windows opens non-ASCII paths ---
+#if defined(TARGET_WIN) && defined(UNICODE)
+	    Node_FromWcs(&p,Path,TSIZEOF(Path),argv[i]);
+#else
 	    Node_FromStr(&p,Path,TSIZEOF(Path),argv[i]);
+#endif
+// --- MEDIA-FORGE FORK END ---
 		if (tcsisame_ascii(Path,T("--split"))) Split = 1;
 		else if (tcsisame_ascii(Path,T("--version"))) ShowVersion = 1;
 		else if (tcsisame_ascii(Path,T("--quiet"))) Quiet = 1;
@@ -205,7 +217,13 @@ int main(int argc, const char *argv[])
         goto exit;
     }
 
+// --- MEDIA-FORGE FORK START: wide argv so Windows opens non-ASCII paths ---
+#if defined(TARGET_WIN) && defined(UNICODE)
+    Node_FromWcs(&p,Path,TSIZEOF(Path),argv[argc-1]);
+#else
     Node_FromStr(&p,Path,TSIZEOF(Path),argv[argc-1]);
+#endif
+// --- MEDIA-FORGE FORK END ---
     Input = StreamOpen(&p,Path,SFLAG_RDONLY/*|SFLAG_BUFFERED*/);
     if (!Input)
     {
