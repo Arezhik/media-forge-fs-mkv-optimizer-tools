@@ -765,6 +765,129 @@ class QualityGateConfigTests(unittest.TestCase):
         self.assertIn("mf_apply_strict_warnings", text)
         self.assertIn("test_quality_check.py", text)
 
+    def _find_directive(self, text, pos, name):
+        """Index of a CMake if/endif, skipping identifier substrings.
+
+        endif(CONFIG_CODEC_HELPER) and endif() both count. The "if" inside
+        endif and names such as add_c_flag_if_supported do not.
+        """
+        length = len(text)
+        while pos < length:
+            index = text.find(name, pos)
+            if index < 0:
+                return -1
+            prev = text[index - 1] if index else " "
+            if prev.isalnum() or prev == "_":
+                pos = index + len(name)
+                continue
+            cursor = index + len(name)
+            while cursor < length and text[cursor] in " \t":
+                cursor += 1
+            if cursor < length and text[cursor] == "(":
+                return index
+            pos = index + len(name)
+        return -1
+
+    def _if_blocks(self, text):
+        """Yield (condition, body) for each if/endif, respecting nesting."""
+        pos = 0
+        length = len(text)
+        while pos < length:
+            index = self._find_directive(text, pos, "if")
+            if index < 0:
+                break
+            end = self._matching_endif(text, index)
+            paren = text.find("(", index)
+            close = text.find(")", paren)
+            if end < 0 or paren < 0 or close < 0 or close > end:
+                break
+            yield text[paren + 1 : close], text[close + 1 : end]
+            pos = index + 2
+
+    def _matching_endif(self, text, if_index):
+        depth = 0
+        pos = if_index
+        length = len(text)
+        while pos < length:
+            next_if = self._find_directive(text, pos, "if")
+            next_end = self._find_directive(text, pos, "endif")
+            if next_end < 0:
+                return -1
+            if next_if >= 0 and next_if < next_end:
+                depth += 1
+                pos = next_if + 2
+                continue
+            depth -= 1
+            if depth == 0:
+                return next_end
+            pos = next_end + len("endif")
+        return -1
+
+    def _has_per_target_municode(self, text, target):
+        plain = 'target_link_options(%s PRIVATE "-municode")' % target
+        quoted = 'target_link_options("%s" PRIVATE "-municode")' % target
+        for condition, body in self._if_blocks(text):
+            if "MINGW" not in condition:
+                continue
+            if plain in body or quoted in body:
+                return True
+        return False
+
+    def _links_stack_protector(self, condition, body):
+        region = condition + "\n" + body
+        links_flag = (
+            "add_link_options" in body or "target_link_options" in body
+        ) and "-fstack-protector-strong" in region
+        links_ssp = (
+            "-lssp" in body or '"ssp"' in body or " ssp" in body or "(ssp" in body
+        ) and (
+            "target_link_libraries" in body
+            or "add_link_options" in body
+            or "target_link_options" in body
+        )
+        return links_flag or links_ssp
+
+    def _mingw_stack_protector_link(self, text, supported=False):
+        for condition, body in self._if_blocks(text):
+            here = supported or "HAVE_FLAG" in condition or "HAVE_FLAG" in body
+            if "MINGW" in condition and here and self._links_stack_protector(condition, body):
+                return True
+            if self._mingw_stack_protector_link(body, supported=here):
+                return True
+        return False
+
+    def test_mingw_per_target_municode_and_dev_stack_protector_link(self):
+        # Issue #127: MinGW's startup calls main unless the target is linked
+        # with -municode, and DEV_MODE's -fstack-protector-strong is compile-only
+        # unless the link line repeats it (or links ssp) on MinGW.
+        for rel, target in (
+            ("mkclean/CMakeLists.txt", "mkclean"),
+            ("mkvalidator/CMakeLists.txt", "mkvalidator"),
+        ):
+            with self.subTest(file=rel):
+                text = self.read(rel)
+                self.assertTrue(
+                    self._has_per_target_municode(text, target),
+                    '%s must add target_link_options(%s PRIVATE "-municode") under if(MINGW)'
+                    % (rel, target),
+                )
+                self.assertNotIn("CMAKE_EXE_LINKER_FLAGS", text)
+                self.assertNotIn("CMAKE_MODULE_LINKER_FLAGS", text)
+                self.assertNotIn("CMAKE_SHARED_LINKER_FLAGS", text)
+        with self.subTest(file="CMakeLists.txt"):
+            text = self.read("CMakeLists.txt")
+            dev_body = None
+            for condition, body in self._if_blocks(text):
+                if condition.strip() == "DEV_MODE":
+                    dev_body = body
+                    break
+            self.assertIsNotNone(dev_body, "DEV_MODE block is missing")
+            self.assertTrue(
+                self._mingw_stack_protector_link(dev_body),
+                "DEV_MODE must pass -fstack-protector-strong or ssp to the MinGW "
+                "linker only when that compile flag is supported",
+            )
+
     def test_clang_tidy_config(self):
         text = self.read(".clang-tidy")
         self.assertIn(
